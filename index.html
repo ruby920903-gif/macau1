@@ -1,0 +1,1187 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>澳門旅步 V12 | 圖片放大版</title>
+    
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Vue 3 -->
+    <script src="https://unpkg.com/vue@3/dist/vue.global.js"></script>
+    <!-- Font Awesome -->
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    <!-- Leaflet Map (OpenStreetMap) -->
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+    <!-- SortableJS for Drag and Drop -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/Sortable/1.15.0/Sortable.min.css"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/Sortable/1.15.0/Sortable.min.js"></script>
+
+    <!-- Firebase SDK Imports -->
+    <script type="module">
+        import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
+        import { getAuth, signInAnonymously, signInWithCustomToken, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
+        import { getFirestore, doc, setDoc, onSnapshot, getDoc, collection, setLogLevel } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+
+        setLogLevel('warn');
+
+        const appId = typeof __app_id !== 'undefined' ? __app_id : 'default-app-id';
+        const firebaseConfig = JSON.parse(typeof __firebase_config !== 'undefined' ? __firebase_config : '{}');
+
+        const app = initializeApp(firebaseConfig);
+        const db = getFirestore(app);
+        const auth = getAuth(app);
+        
+        window.firebase = {
+            db, auth, appId,
+            doc, setDoc, onSnapshot, collection, getDoc,
+            signInAnonymously, signInWithCustomToken, onAuthStateChanged
+        };
+    </script>
+    
+    <script>
+        tailwind.config = {
+            theme: {
+                extend: {
+                    colors: {
+                        primary: '#F472B6', // Pink 400
+                        secondary: '#FCE7F3', // Pink 100
+                        accent: '#DB2777', // Pink 600
+                        surface: '#FFFFFF',
+                        background: '#FFF1F2', // Pink 50
+                        text: '#374151', // Gray 700
+                    },
+                    fontFamily: {
+                        sans: ['Noto Sans TC', 'sans-serif'],
+                    },
+                    animation: {
+                        'slide-up': 'slideUp 0.3s ease-out',
+                        'zoom-in': 'zoomIn 0.3s cubic-bezier(0.175, 0.885, 0.32, 1.275)'
+                    },
+                    keyframes: {
+                        slideUp: {
+                            '0%': { transform: 'translateY(100%)', opacity: '0' },
+                            '100%': { transform: 'translateY(0)', opacity: '1', },
+                        },
+                        zoomIn: {
+                            '0%': { transform: 'scale(0.8)', opacity: '0' },
+                            '100%': { transform: 'scale(1)', opacity: '1' }
+                        }
+                    }
+                }
+            }
+        }
+    </script>
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@300;400;500;700&display=swap');
+        
+        body {
+            font-family: 'Noto Sans TC', sans-serif;
+            background-color: #fdf2f8; 
+            -webkit-tap-highlight-color: transparent;
+        }
+
+        .hide-scrollbar::-webkit-scrollbar { display: none; }
+        .hide-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
+
+        .fade-enter-active, .fade-leave-active { transition: opacity 0.2s ease; }
+        .fade-enter-from, .fade-leave-to { opacity: 0; }
+
+        #map { height: 100%; width: 100%; border-radius: 1.5rem; z-index: 10; }
+
+        .korean-input {
+            background: #FDF2F8; border: 1px solid transparent; transition: all 0.3s;
+        }
+        .korean-input:focus {
+            background: #fff; border-color: #F472B6; outline: none; box-shadow: 0 0 0 3px rgba(244, 114, 182, 0.2);
+        }
+
+        /* Drag ghost style */
+        .sortable-ghost { opacity: 0.4; background: #FCE7F3; }
+        .sortable-drag { cursor: grabbing; }
+
+        /* Smooth tab transition */
+        .tab-content { animation: fadeIn 0.3s ease; }
+        @keyframes fadeIn { from { opacity: 0; transform: translateY(5px); } to { opacity: 1; transform: translateY(0); } }
+    </style>
+</head>
+<body class="text-gray-700 h-[100dvh] overflow-hidden flex flex-col">
+
+    <div id="app" class="flex flex-col h-full max-w-md mx-auto bg-background shadow-2xl relative w-full">
+
+        <!-- Loading Indicator -->
+        <div v-if="!isDataReady" class="absolute inset-0 bg-background z-[100] flex items-center justify-center flex-col">
+            <i class="fa-solid fa-plane-departure text-4xl text-primary animate-bounce mb-4"></i>
+            <p class="text-gray-500 font-medium">正在載入您的澳門行程...</p>
+        </div>
+
+        <!-- Top Header -->
+        <header class="px-6 pt-10 pb-4 bg-surface rounded-b-[2rem] shadow-sm z-20 flex-shrink-0">
+            <div class="flex justify-between items-center mb-4">
+                <div>
+                    <h1 class="text-2xl font-bold text-gray-800 tracking-wide">Macau <span class="text-primary">Trip</span></h1>
+                    <p class="text-xs text-gray-400 font-light tracking-widest">{{ formatDate(selectedDate) }}</p>
+                </div>
+                <div v-if="userId" class="text-right text-xs text-gray-400">
+                    <p class="font-bold text-gray-800 text-sm">Hi, {{ userId.substring(0, 4) }}...</p>
+                    <p class="text-[10px] tracking-wider">ID: {{ userId }}</p>
+                </div>
+            </div>
+
+            <!-- Horizontal Date Scroller -->
+            <div class="flex space-x-3 overflow-x-auto hide-scrollbar pb-2 px-1">
+                <div 
+                    @click="selectDate('todo')"
+                    class="flex flex-col items-center justify-center min-w-[4.5rem] h-16 rounded-2xl transition-all duration-300 cursor-pointer border shrink-0"
+                    :class="selectedDate === 'todo' ? 'bg-gray-800 text-white shadow-lg transform -translate-y-1' : 'bg-white text-gray-400 border-transparent'"
+                >
+                    <span class="text-xs font-medium">行前</span>
+                    <span class="text-sm font-bold"><i class="fa-solid fa-clipboard-check mr-1"></i>TODO</span>
+                </div>
+
+                <div 
+                    v-for="(day, index) in tripDates" 
+                    :key="day.date"
+                    @click="selectDate(day.date)"
+                    class="flex flex-col items-center justify-center min-w-[4rem] h-16 rounded-2xl transition-all duration-300 cursor-pointer border shrink-0"
+                    :class="selectedDate === day.date ? 'bg-primary text-white shadow-lg border-primary transform -translate-y-1' : 'bg-white text-gray-400 border-transparent'"
+                >
+                    <span class="text-xs font-medium">{{ day.day }}</span>
+                    <span class="text-lg font-bold">{{ day.shortDate }}</span>
+                </div>
+            </div>
+        </header>
+
+        <!-- Main Content Area -->
+        <main class="flex-1 overflow-y-auto hide-scrollbar p-5 relative pb-24 bg-background">
+            
+            <!-- VIEW: TODO List -->
+            <div v-if="currentTab === 'itinerary' && selectedDate === 'todo'" class="tab-content">
+                <div class="flex justify-between items-end mb-4">
+                    <h2 class="text-xl font-bold text-gray-800">行前待辦</h2>
+                    <button @click="openModal('todo')" class="text-sm bg-gray-800 text-white px-3 py-1.5 rounded-full shadow-lg active:scale-95 transition-transform">
+                        <i class="fa-solid fa-plus mr-1"></i> 新增
+                    </button>
+                </div>
+                <div class="bg-white rounded-3xl p-5 shadow-sm min-h-[300px] border border-gray-100">
+                    <ul class="space-y-3">
+                        <li v-for="(todo, index) in todoList" :key="index" class="flex items-center gap-3 p-2 hover:bg-pink-50 rounded-xl transition">
+                            <button @click="toggleTodo(index)" class="text-xl w-8 h-8 flex items-center justify-center" :class="todo.done ? 'text-primary' : 'text-gray-300'">
+                                <i :class="todo.done ? 'fa-solid fa-circle-check' : 'fa-regular fa-circle'"></i>
+                            </button>
+                            <span :class="{'line-through text-gray-400': todo.done}" class="flex-1 font-medium">{{ todo.text }}</span>
+                            <button @click="deleteTodo(index)" class="text-gray-300 hover:text-red-400 active:scale-90 p-2"><i class="fa-solid fa-trash text-xs"></i></button>
+                        </li>
+                    </ul>
+                    <div v-if="todoList.length === 0" class="text-center py-10 text-gray-300">
+                        <i class="fa-solid fa-suitcase-rolling text-4xl mb-2"></i>
+                        <p>新增一些行前準備吧！</p>
+                    </div>
+                </div>
+            </div>
+
+
+            <!-- VIEW: Itinerary -->
+            <div v-else-if="currentTab === 'itinerary' && selectedDate !== 'todo'" class="tab-content">
+                <div class="flex justify-between items-end mb-4">
+                    <h2 class="text-xl font-bold text-gray-800">當日行程</h2>
+                    <button @click="openModal('itinerary')" class="text-sm bg-primary text-white px-3 py-1.5 rounded-full shadow-lg active:scale-95 transition-transform">
+                        <i class="fa-solid fa-plus mr-1"></i> 新增
+                    </button>
+                </div>
+
+                <div ref="sortableList" class="space-y-4 relative pb-10">
+                    <div v-if="currentItinerary.length > 0" class="absolute left-4 top-4 bottom-4 w-0.5 bg-gray-200 rounded-full z-0"></div>
+
+                    <div v-for="(item, idx) in currentItinerary" :key="item.id || idx" class="relative pl-10 z-10 group sortable-item" :data-id="item.id">
+                        <!-- Timeline Dot -->
+                        <div class="absolute left-[0.6rem] top-6 w-3 h-3 bg-white border-4 rounded-full z-20 transition-colors" :class="getCategoryColor(item.category, true)"></div>
+                        
+                        <!-- Card -->
+                        <div class="bg-white p-4 rounded-2xl shadow-sm border-l-4 relative overflow-hidden" :class="getCategoryColor(item.category, false)">
+                            
+                            <!-- Drag Handle Visual -->
+                            <div class="absolute right-0 top-0 p-3 text-gray-200 cursor-grab active:cursor-grabbing drag-handle z-20">
+                                <i class="fa-solid fa-grip-lines"></i>
+                            </div>
+
+                            <div class="flex items-center gap-2 mb-2 pr-6">
+                                <span class="font-mono font-bold text-lg text-gray-700">{{ item.time }}</span>
+                                <span class="text-[10px] px-2 py-0.5 rounded text-white font-bold" :class="getCategoryBadge(item.category)">{{ getCategoryName(item.category) }}</span>
+                                <div v-if="item.temp" class="flex items-center text-xs text-blue-400 bg-blue-50 px-2 py-0.5 rounded-full ml-auto">
+                                    <i :class="item.weatherIcon" class="mr-1"></i>
+                                    {{ item.temp }}°C
+                                </div>
+                            </div>
+                            
+                            <h3 class="font-bold text-gray-800 text-lg leading-tight mb-1 pr-6">{{ item.place }}</h3>
+                            
+                            <div class="flex justify-between items-end mt-2">
+                                <p class="text-xs text-gray-500 font-light flex-1 pr-2">
+                                    <i class="fa-solid fa-location-dot text-gray-300 mr-1"></i> {{ item.locationNote || '無詳細地址' }}
+                                </p>
+                                <div class="flex gap-2 relative z-10">
+                                    <button @click.stop="openGoogleMaps(item.place)" class="bg-blue-100 text-blue-600 w-8 h-8 rounded-full flex items-center justify-center text-xs shadow-sm active:scale-95">
+                                        <i class="fa-solid fa-location-arrow"></i>
+                                    </button>
+                                    <button @click.stop="deleteItem(idx, item.place)" class="bg-gray-100 text-gray-400 w-8 h-8 rounded-full flex items-center justify-center text-xs hover:text-red-400 active:scale-95">
+                                        <i class="fa-solid fa-trash"></i>
+                                    </button>
+                                </div>
+                            </div>
+
+                            <div v-if="item.memo" class="bg-gray-50 p-2 rounded-lg text-xs text-gray-500 mt-3 border border-dashed border-gray-200">
+                                <span class="font-bold text-gray-400">NOTE:</span> {{ item.memo }}
+                            </div>
+                        </div>
+                    </div>
+
+                    <div v-if="currentItinerary.length === 0" class="text-center py-10 text-gray-400">
+                        <i class="fa-regular fa-map text-4xl mb-2 opacity-30"></i>
+                        <p class="text-sm">按住右上角 <i class="fa-solid fa-grip-lines"></i> 可拖曳排序</p>
+                    </div>
+                </div>
+            </div>
+
+            <!-- VIEW: Shopping List -->
+            <div v-else-if="currentTab === 'shopping'" class="tab-content">
+                <div class="flex justify-between items-end mb-4">
+                    <h2 class="text-xl font-bold text-gray-800">購物清單</h2>
+                    <button @click="openModal('shopping')" class="text-sm bg-accent text-white px-3 py-1.5 rounded-full shadow-lg active:scale-95 transition-transform">
+                        <i class="fa-solid fa-plus mr-1"></i> 新增
+                    </button>
+                </div>
+                <div class="bg-white rounded-3xl p-5 shadow-sm border border-pink-100 min-h-[300px]">
+                    <div class="space-y-4">
+                        <div v-for="(item, index) in shoppingList" :key="index" class="flex items-center justify-between p-3 bg-pink-50 rounded-2xl">
+                            <div class="flex items-center gap-3">
+                                <button @click="toggleShopping(index)" :class="item.bought ? 'text-gray-400' : 'text-accent'" class="p-2">
+                                    <i :class="item.bought ? 'fa-solid fa-square-check' : 'fa-regular fa-square'"></i>
+                                </button>
+                                <div>
+                                    <h4 class="font-bold text-gray-800" :class="{'line-through opacity-50': item.bought}">{{ item.name }}</h4>
+                                    <p class="text-xs text-gray-500" v-if="item.note">{{ item.note }}</p>
+                                </div>
+                            </div>
+                            <button @click="deleteShopping(index)" class="text-gray-300 hover:text-red-400 active:scale-90 p-2"><i class="fa-solid fa-xmark"></i></button>
+                        </div>
+                    </div>
+                    <div v-if="shoppingList.length === 0" class="text-center py-10 text-gray-400">
+                        目前沒有購物清單
+                    </div>
+                </div>
+            </div>
+
+            <!-- VIEW: Map -->
+            <div v-else-if="currentTab === 'map'" class="h-full flex flex-col tab-content">
+                <div class="flex justify-between items-center mb-4">
+                    <h2 class="text-xl font-bold text-gray-800">地圖預覽</h2>
+                    <button @click="openGoogleMaps('澳門')" class="bg-blue-500 text-white px-3 py-1.5 rounded-full text-xs shadow-md active:scale-95">
+                        <i class="fa-brands fa-google mr-1"></i> 開啟 Google Maps App
+                    </button>
+                </div>
+                <div class="flex-1 bg-gray-100 rounded-[2rem] overflow-hidden shadow-inner relative border-4 border-white">
+                    <div id="map"></div>
+                    <div v-if="currentItinerary.length > 0" class="absolute top-4 right-4 bg-white/90 backdrop-blur p-2 rounded-lg shadow text-xs z-[500]">
+                        <div class="font-bold text-gray-500 mb-1">今日景點</div>
+                        <div v-for="item in currentItinerary" :key="item.id" class="truncate max-w-[100px] mb-1">
+                            <span class="w-2 h-2 rounded-full inline-block mr-1" :class="getCategoryColor(item.category, true)"></span>
+                            {{ item.place }}
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- VIEW: Expenses (Wallet) -->
+            <div v-else-if="currentTab === 'wallet'" class="tab-content">
+                <div class="bg-yellow-50 p-4 rounded-xl shadow-sm border border-yellow-100 mb-6 flex justify-between items-center">
+                    <div class="flex items-center gap-3">
+                        <i class="fa-solid fa-arrows-left-right-to-line text-yellow-500 text-lg"></i>
+                        <div>
+                            <h3 class="text-sm font-bold text-gray-800">台幣兌澳門幣</h3>
+                            <p class="text-xl font-mono font-extrabold text-gray-700">1 TWD ≈ {{ exchangeRateData.rate.toFixed(4) }} MOP</p>
+                        </div>
+                    </div>
+                    <div class="text-right text-xs text-gray-500">
+                        <button @click="fetchExchangeRate(true)" :disabled="isFetchingRate" class="mt-1 text-primary hover:underline disabled:opacity-50">
+                            <i class="fa-solid fa-arrows-rotate mr-1" :class="{'animate-spin': isFetchingRate}"></i>
+                            {{ isFetchingRate ? '更新中' : '更新' }}
+                        </button>
+                    </div>
+                </div>
+                
+                <div class="bg-gradient-to-br from-gray-800 to-gray-700 p-6 rounded-3xl text-white shadow-xl shadow-gray-300 mb-6">
+                    <h2 class="text-sm opacity-70 mb-1">總支出統計</h2>
+                    <div class="flex justify-between items-end">
+                        <div>
+                            <div class="text-3xl font-bold">MOP {{ totalMOP.toLocaleString() }}</div>
+                            <div class="text-xs opacity-50">澳門幣 (MOP)</div>
+                        </div>
+                        <div class="text-right">
+                            <div class="text-xl font-bold text-primary">NT$ {{ totalTWD.toLocaleString() }}</div>
+                            <div class="text-xs opacity-50">台幣 (TWD)</div>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="flex justify-between items-center mb-4 px-2">
+                    <h3 class="font-bold text-gray-700">每日明細</h3>
+                    <button @click="openModal('expense')" class="text-xs bg-gray-800 text-white px-3 py-1.5 rounded-full shadow-lg active:scale-95 transition-transform">
+                        <i class="fa-solid fa-pen mr-1"></i> 記帳
+                    </button>
+                </div>
+
+                <div class="space-y-6">
+                    <div v-for="(dayExpenses, date) in expensesByDate" :key="date">
+                        <h4 class="text-xs font-bold text-gray-400 mb-2 pl-2 bg-pink-100 inline-block px-2 py-0.5 rounded">{{ formatDate(date) }}</h4>
+                        <div class="bg-white rounded-2xl p-4 shadow-sm border border-gray-100">
+                            <div v-for="(exp, i) in dayExpenses" :key="exp.id" class="flex justify-between items-center border-b border-gray-50 pb-3 mb-3 last:border-0 last:pb-0 last:mb-0">
+                                <div class="flex items-center">
+                                    <div class="w-8 h-8 rounded-full bg-gray-50 flex items-center justify-center text-gray-500 text-xs mr-3">
+                                        <i :class="getCategoryIcon(exp.category)"></i>
+                                    </div>
+                                    <div>
+                                        <p class="text-sm font-bold text-gray-800">{{ exp.item }}</p>
+                                        <p class="text-[10px] text-gray-400">{{ exp.categoryName }}</p>
+                                    </div>
+                                </div>
+                                <div class="text-right flex items-center gap-3">
+                                    <p class="font-bold text-sm" :class="exp.currency === 'MOP' ? 'text-gray-800' : 'text-accent'">
+                                        {{ exp.currency === 'MOP' ? 'MOP' : 'NT$' }} {{ exp.amount }}
+                                    </p>
+                                    <button @click="deleteExpense(exp.id, exp.item)" class="text-gray-300 hover:text-red-500 w-8 h-8 flex items-center justify-center transition-colors active:scale-95">
+                                        <i class="fa-solid fa-trash text-xs"></i>
+                                    </button>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                    <div v-if="Object.keys(expensesByDate).length === 0" class="text-center py-8 text-gray-300 text-sm">
+                        還沒有記帳紀錄
+                    </div>
+                </div>
+            </div>
+
+            <!-- VIEW: Info Station -->
+            <div v-else-if="currentTab === 'info'" class="tab-content">
+                <div class="flex justify-between items-end mb-4">
+                    <h2 class="text-xl font-bold text-gray-800">資訊站 <i class="fa-solid fa-circle-info text-primary ml-1"></i></h2>
+                    <button @click="openModal('info')" class="text-sm bg-gray-800 text-white px-3 py-1.5 rounded-full shadow-lg active:scale-95 transition-transform">
+                        <i class="fa-solid fa-plus mr-1"></i> 新增
+                    </button>
+                </div>
+
+                <div v-if="Object.keys(infoStation).length === 0" class="text-center py-12 text-gray-300 flex flex-col items-center">
+                    <div class="w-16 h-16 bg-gray-100 rounded-full flex items-center justify-center mb-3">
+                        <i class="fa-regular fa-folder-open text-2xl"></i>
+                    </div>
+                    <p class="text-sm">尚無資訊卡片</p>
+                    <p class="text-xs opacity-60 mt-1">點擊右上角「新增」來建立筆記</p>
+                </div>
+
+                <div class="space-y-4">
+                    <div v-for="(items, category) in infoStation" :key="category">
+                        <h3 class="text-sm font-bold text-gray-500 mb-2 ml-1">{{ category }}</h3>
+                        <div class="grid grid-cols-1 gap-2">
+                            <div v-for="(item, i) in items" :key="item.id || i" class="bg-white p-4 rounded-2xl shadow-sm border border-gray-100 relative group">
+                                <h4 class="font-bold text-gray-800">{{ item.title }}</h4>
+                                <p class="text-sm text-gray-500 mt-1 whitespace-pre-line">{{ item.content }}</p>
+                                
+                                <!-- Display Image if exists, Click to Enlarge -->
+                                <div v-if="item.image" class="mt-2 mb-2">
+                                    <img :src="item.image" @click="openImagePreview(item.image)" class="w-full h-40 object-cover rounded-lg shadow-sm border border-gray-100 cursor-zoom-in active:opacity-80 transition-opacity" alt="資訊圖片">
+                                </div>
+
+                                <button @click="deleteInfo(category, item.id || i, item.title)" class="absolute top-4 right-4 text-gray-200 hover:text-red-400 active:scale-90 p-2">
+                                    <i class="fa-solid fa-xmark"></i>
+                                </button>
+                                <div v-if="item.content && item.content.includes('http')" class="mt-2 text-right">
+                                    <span class="text-xs text-blue-400"><i class="fa-solid fa-link"></i> 包含連結</span>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+        </main>
+
+        <!-- Bottom Navigation -->
+        <nav class="bg-surface px-6 pb-8 pt-4 rounded-t-[2rem] shadow-[0_-5px_20px_-5px_rgba(0,0,0,0.05)] z-30 flex justify-between items-center relative">
+            <button v-for="tab in tabs" :key="tab.id" @click="switchTab(tab.id)"
+                class="flex flex-col items-center justify-center w-12 transition-all duration-300 relative"
+                :class="currentTab === tab.id ? 'text-accent -translate-y-2' : 'text-gray-300 hover:text-gray-400'">
+                <div class="text-xl mb-1 transition-all" :class="currentTab === tab.id ? 'bg-pink-50 w-12 h-12 flex items-center justify-center rounded-full shadow-sm text-2xl' : ''">
+                    <i :class="tab.icon"></i>
+                </div>
+                <span class="text-[10px] font-medium" v-if="currentTab === tab.id">{{ tab.label }}</span>
+            </button>
+        </nav>
+
+        <!-- MODAL SYSTEM -->
+        <div v-if="modalType" class="fixed inset-0 bg-black/40 backdrop-blur-sm z-50 flex items-end sm:items-center justify-center p-4" @click.self="closeModal">
+            <div class="bg-white w-full max-w-sm rounded-[2rem] p-6 shadow-2xl animate-slide-up max-h-[90vh] overflow-y-auto">
+                
+                <div v-if="modalType === 'itinerary'">
+                    <h3 class="text-lg font-bold mb-4 text-center">新增行程</h3>
+                    <div class="space-y-3">
+                        <div class="flex gap-2">
+                            <div class="flex-1">
+                                <label class="text-xs text-gray-400 ml-2">時間</label>
+                                <input v-model="newItem.time" type="time" class="korean-input w-full rounded-xl px-4 py-3 text-sm">
+                            </div>
+                            <div class="flex-1">
+                                <label class="text-xs text-gray-400 ml-2">分類</label>
+                                <select v-model="newItem.category" class="korean-input w-full rounded-xl px-4 py-3 text-sm">
+                                    <option value="spot">📍 景點</option>
+                                    <option value="food">🍴 美食</option>
+                                    <option value="shop">🛍️ 購物</option>
+                                    <option value="transport">🚌 交通</option>
+                                    <option value="flight">✈️ 航班</option>
+                                    <option value="other">📝 其他</option>
+                                </select>
+                            </div>
+                        </div>
+                        <input v-model="newItem.place" type="text" placeholder="地點名稱" class="korean-input w-full rounded-xl px-4 py-3 text-sm">
+                        <input v-model="newItem.locationNote" type="text" placeholder="地址 / 備註" class="korean-input w-full rounded-xl px-4 py-3 text-sm">
+                        <textarea v-model="newItem.memo" placeholder="詳細筆記" class="korean-input w-full rounded-xl px-4 py-3 text-sm h-20 resize-none"></textarea>
+                    </div>
+                    <button @click="confirmAddItem" class="mt-6 w-full py-3 rounded-xl bg-primary text-white font-bold shadow-lg shadow-pink-200">新增</button>
+                </div>
+
+                <div v-if="modalType === 'todo'">
+                    <h3 class="text-lg font-bold mb-4 text-center">新增待辦事項</h3>
+                    <input v-model="newTodoText" type="text" placeholder="例如：買網卡、換錢" class="korean-input w-full rounded-xl px-4 py-3 text-sm mb-4" @keyup.enter="confirmAddTodo">
+                    <button @click="confirmAddTodo" class="w-full py-3 rounded-xl bg-gray-800 text-white font-bold">加入清單</button>
+                </div>
+
+                <div v-if="modalType === 'shopping'">
+                    <h3 class="text-lg font-bold mb-4 text-center">新增購物清單</h3>
+                    <input v-model="newShoppingItem.name" type="text" placeholder="商品名稱" class="korean-input w-full rounded-xl px-4 py-3 text-sm mb-3">
+                    <input v-model="newShoppingItem.note" type="text" placeholder="備註 (數量/顏色)" class="korean-input w-full rounded-xl px-4 py-3 text-sm mb-4">
+                    <button @click="confirmAddShopping" class="w-full py-3 rounded-xl bg-accent text-white font-bold">加入清單</button>
+                </div>
+
+                <div v-if="modalType === 'expense'">
+                    <h3 class="text-lg font-bold mb-4 text-center">記一筆 ({{ formatDate(selectedDate) }})</h3>
+                    <div class="bg-gray-50 p-2 rounded-xl mb-3 flex justify-center">
+                        <button @click="newExpense.currency = 'MOP'" :class="newExpense.currency === 'MOP' ? 'bg-white shadow text-gray-800' : 'text-gray-400'" class="px-6 py-2 rounded-lg text-sm font-bold transition-all">MOP 澳門幣</button>
+                        <button @click="newExpense.currency = 'TWD'" :class="newExpense.currency === 'TWD' ? 'bg-white shadow text-primary' : 'text-gray-400'" class="px-6 py-2 rounded-lg text-sm font-bold transition-all">TWD 台幣</button>
+                    </div>
+                    <input v-model="newExpense.item" type="text" placeholder="消費項目" class="korean-input w-full rounded-xl px-4 py-3 text-sm mb-3">
+                    <input v-model.number="newExpense.amount" type="number" placeholder="金額" class="korean-input w-full rounded-xl px-4 py-3 text-sm mb-3 font-bold text-lg">
+                    <select v-model="newExpense.category" class="korean-input w-full rounded-xl px-4 py-3 text-sm mb-4">
+                        <option value="food">食</option>
+                        <option value="transport">行</option>
+                        <option value="shopping">購</option>
+                        <option value="ticket">票</option>
+                        <option value="other">雜</option>
+                    </select>
+                    <button @click="confirmAddExpense" class="w-full py-3 rounded-xl bg-gray-800 text-white font-bold">儲存</button>
+                </div>
+
+                <div v-if="modalType === 'info'">
+                    <h3 class="text-lg font-bold mb-4 text-center">新增資訊</h3>
+                    <select v-model="newInfo.category" class="korean-input w-full rounded-xl px-4 py-3 text-sm mb-3">
+                        <option value="緊急醫療">緊急醫療</option>
+                        <option value="備用景點">備用景點</option>
+                        <option value="其他資訊">其他資訊</option>
+                        <option value="交通指南">交通指南</option>
+                    </select>
+                    <input v-model="newInfo.title" placeholder="標題" class="korean-input w-full rounded-xl px-4 py-3 text-sm mb-3">
+                    <textarea v-model="newInfo.content" placeholder="內容 / 連結 / 電話" class="korean-input w-full rounded-xl px-4 py-3 text-sm mb-3 h-20"></textarea>
+                    
+                    <!-- Image Upload -->
+                    <div class="mb-4">
+                        <label class="block text-xs text-gray-400 mb-1 ml-2">加入圖片 (選填)</label>
+                        <input type="file" accept="image/*" @change="handleImageUpload" class="block w-full text-sm text-gray-500 file:mr-4 file:py-2 file:px-4 file:rounded-full file:border-0 file:text-xs file:font-semibold file:bg-pink-50 file:text-pink-700 hover:file:bg-pink-100"/>
+                        <div v-if="newInfo.tempImage" class="mt-2 relative">
+                            <img :src="newInfo.tempImage" class="h-20 w-auto rounded-lg border border-gray-200">
+                            <button @click="newInfo.tempImage = null" class="absolute -top-2 -right-2 bg-red-500 text-white rounded-full w-5 h-5 flex items-center justify-center text-xs shadow"><i class="fa-solid fa-xmark"></i></button>
+                        </div>
+                    </div>
+
+                    <button @click="confirmAddInfo" class="w-full py-3 rounded-xl bg-primary text-white font-bold">新增</button>
+                </div>
+
+            </div>
+        </div>
+
+        <!-- CUSTOM CONFIRMATION DIALOG -->
+        <transition name="fade">
+            <div v-if="confirmModal.isVisible" class="fixed inset-0 bg-black/50 backdrop-blur-sm z-[60] flex items-center justify-center p-4" @click.self="confirmModal.isVisible = false">
+                <div class="bg-white w-full max-w-xs rounded-3xl p-6 shadow-2xl animate-zoom-in">
+                    <div class="text-center mb-6">
+                        <i class="fa-solid fa-triangle-exclamation text-red-400 text-3xl mb-3"></i>
+                        <h4 class="font-bold text-lg text-gray-800">確認刪除？</h4>
+                        <p class="text-sm text-gray-500 mt-1">{{ confirmModal.message }}</p>
+                    </div>
+                    <div class="flex gap-3">
+                        <button @click="confirmModal.isVisible = false" class="flex-1 py-3 rounded-xl bg-gray-100 text-gray-600 font-bold active:scale-95 transition-transform">
+                            取消
+                        </button>
+                        <button @click="executeConfirmAction" class="flex-1 py-3 rounded-xl bg-red-500 text-white font-bold shadow-lg shadow-red-200 active:scale-95 transition-transform">
+                            確定刪除
+                        </button>
+                    </div>
+                </div>
+            </div>
+        </transition>
+
+        <!-- IMAGE PREVIEW LIGHTBOX (圖片放大燈箱) -->
+        <transition name="fade">
+            <div v-if="previewImage" class="fixed inset-0 bg-black/95 z-[100] flex items-center justify-center p-4 cursor-zoom-out" @click="previewImage = null">
+                <img :src="previewImage" class="max-w-full max-h-full object-contain rounded-lg shadow-2xl animate-zoom-in" @click.stop>
+                <button class="absolute top-6 right-6 text-white/80 text-4xl hover:text-white transition-colors" @click="previewImage = null">
+                    <i class="fa-solid fa-xmark"></i>
+                </button>
+            </div>
+        </transition>
+
+    </div>
+
+    <script>
+        const { createApp, ref, computed, nextTick, watch, onMounted } = Vue;
+
+        const STORAGE_DOC_PATH = 'trip_data/macau_trip_state';
+
+        createApp({
+            setup() {
+                // --- FIREBASE AND AUTH STATE ---
+                const db = ref(null);
+                const auth = ref(null);
+                const appId = ref('');
+                const userId = ref(null);
+                const isAuthReady = ref(false);
+                const isDataReady = ref(false); 
+                
+                // 1. Core Data
+                const tripDates = ref([
+                    { date: '2025-01-16', shortDate: '1/16', day: 'Day 1' },
+                    { date: '2025-01-17', shortDate: '1/17', day: 'Day 2' },
+                    { date: '2025-01-18', shortDate: '1/18', day: 'Day 3' },
+                    { date: '2025-01-19', shortDate: '1/19', day: 'Day 4' },
+                    { date: '2025-01-20', shortDate: '1/20', day: 'Day 5' },
+                ]);
+                const selectedDate = ref('2025-01-16'); 
+                const currentTab = ref('itinerary'); 
+                const modalType = ref(null);
+
+                // Initial Data Structure
+                const itineraryData = ref({});
+                const todoList = ref([]);
+                const shoppingList = ref([]);
+                const expenses = ref([]);
+                const infoStation = ref({});
+                
+                const exchangeRateData = ref({ rate: 0.25, timestamp: 0, source: '初始設定' }); 
+                const isFetchingRate = ref(false);
+
+                // Preview Image State
+                const previewImage = ref(null);
+
+                // Default empty state
+                const defaultItineraryData = {
+                    '2025-01-16': [
+                        { id: 1, time: '14:00', category: 'flight', place: '抵達澳門機場', locationNote: 'MFM', memo: '搭乘星宇航空', temp: 20, weatherIcon: 'fa-solid fa-plane' },
+                    ],
+                };
+                const defaultTodoList = [{ text: '確認護照效期', done: false }];
+                const defaultShoppingList = [{ name: '杏仁餅', note: '鉅記手信', bought: false }];
+                const defaultExpenses = [{ id: 1001, date: '2025-01-16', item: '晚餐粥品', amount: 80, currency: 'MOP', category: 'food', categoryName: '食' }];
+                const defaultInfoStation = {
+                    '緊急醫療': [{
+                        id: 1, 
+                        title: '鏡湖醫院', 
+                        content: '地址：連勝馬路',
+                        image: null 
+                    }]
+                };
+                
+                const newItem = ref({ time: '12:00', category: 'spot', place: '', locationNote: '', memo: '' });
+                const newTodoText = ref('');
+                const newShoppingItem = ref({ name: '', note: '' });
+                const newExpense = ref({ item: '', amount: null, category: 'food', currency: 'MOP' });
+                const newInfo = ref({ category: '緊急醫療', title: '', content: '', tempImage: null }); 
+
+                const confirmModal = ref({ isVisible: false, message: '', action: null });
+
+                const mapInstance = ref(null);
+                const sortableInstance = ref(null);
+
+                // --- FIREBASE INITIALIZATION AND SYNC ---
+                
+                const getTripStateDocRef = (uid) => {
+                    const { db: firestore, appId: appIdentifier, doc: docRef, collection: collectionRef } = window.firebase;
+                    return docRef(collectionRef(firestore, `artifacts/${appIdentifier}/users/${uid}/trip_data`), 'macau_trip_state');
+                };
+
+                const saveState = async () => {
+                    if (!db.value || !userId.value) return;
+                    
+                    try {
+                        const docRef = getTripStateDocRef(userId.value);
+                        
+                        await window.firebase.setDoc(docRef, {
+                            itineraryData: itineraryData.value,
+                            todoList: todoList.value,
+                            shoppingList: shoppingList.value,
+                            expenses: expenses.value,
+                            infoStation: infoStation.value,
+                            updatedAt: Date.now()
+                        }, { merge: true });
+
+                        console.log("Firestore: Data successfully saved/updated.");
+
+                    } catch (error) {
+                        console.error("Firestore: Error saving state:", error);
+                    }
+                };
+                
+                const loadAndSyncData = (uid) => {
+                    if (!db.value) return;
+                    
+                    const docRef = getTripStateDocRef(uid);
+                    
+                    window.firebase.onSnapshot(docRef, (docSnap) => {
+                        if (docSnap.exists()) {
+                            const data = docSnap.data();
+                            
+                            const newInfoStation = data.infoStation || defaultInfoStation;
+                            if (JSON.stringify(infoStation.value) !== JSON.stringify(newInfoStation)) {
+                                infoStation.value = JSON.parse(JSON.stringify(newInfoStation));
+                            }
+
+                            const newItineraryData = data.itineraryData || defaultItineraryData;
+                            if (JSON.stringify(itineraryData.value) !== JSON.stringify(newItineraryData)) {
+                                itineraryData.value = JSON.parse(JSON.stringify(newItineraryData));
+                            }
+
+                            const newTodoList = data.todoList || defaultTodoList;
+                            if (JSON.stringify(todoList.value) !== JSON.stringify(newTodoList)) {
+                                todoList.value = JSON.parse(JSON.stringify(newTodoList));
+                            }
+
+                            const newShoppingList = data.shoppingList || defaultShoppingList;
+                            if (JSON.stringify(shoppingList.value) !== JSON.stringify(newShoppingList)) {
+                                shoppingList.value = JSON.parse(JSON.stringify(newShoppingList));
+                            }
+
+                            const newExpenses = data.expenses || defaultExpenses;
+                            if (JSON.stringify(expenses.value) !== JSON.stringify(newExpenses)) {
+                                expenses.value = JSON.parse(JSON.stringify(newExpenses));
+                            }
+
+                            console.log("Firestore: Synced (Filtered duplicates).");
+
+                        } else {
+                            console.log("Firestore: No existing data found. Setting initial state.");
+                            itineraryData.value = defaultItineraryData;
+                            todoList.value = defaultTodoList;
+                            shoppingList.value = defaultShoppingList;
+                            expenses.value = defaultExpenses;
+                            infoStation.value = defaultInfoStation;
+                            saveState();
+                        }
+                        isDataReady.value = true;
+                    }, (error) => {
+                        console.error("Firestore: Error listening to data:", error);
+                        isDataReady.value = true;
+                    });
+                };
+
+                const initializeFirebase = async () => {
+                    if (!window.firebase) {
+                        return;
+                    }
+
+                    db.value = window.firebase.db;
+                    auth.value = window.firebase.auth;
+                    appId.value = window.firebase.appId;
+
+                    const token = typeof __initial_auth_token !== 'undefined' ? __initial_auth_token : null;
+                    try {
+                        let userCredential;
+                        if (token) {
+                            userCredential = await window.firebase.signInWithCustomToken(auth.value, token);
+                        } else {
+                            userCredential = await window.firebase.signInAnonymously(auth.value);
+                        }
+                        userId.value = userCredential.user.uid;
+                        isAuthReady.value = true;
+                        console.log("Firebase: Authentication successful.");
+                        loadAndSyncData(userId.value);
+                    } catch (error) {
+                        console.error("Firebase: Authentication failed:", error);
+                        userId.value = crypto.randomUUID(); 
+                        isAuthReady.value = true;
+                        isDataReady.value = true;
+                    }
+                };
+
+                onMounted(() => {
+                    if (window.firebase) {
+                        initializeFirebase();
+                    } else {
+                        const interval = setInterval(() => {
+                            if (window.firebase) {
+                                clearInterval(interval);
+                                initializeFirebase();
+                            }
+                        }, 100);
+                    }
+                });
+
+                watch([itineraryData, todoList, shoppingList, expenses, infoStation], () => {
+                    if (isDataReady.value) { 
+                        saveState();
+                    }
+                }, { deep: true });
+
+                // --- Computed ---
+                const currentItinerary = computed(() => {
+                    if (selectedDate.value === 'todo') return [];
+                    if (!itineraryData.value[selectedDate.value]) {
+                        itineraryData.value[selectedDate.value] = [];
+                    }
+                    return itineraryData.value[selectedDate.value];
+                });
+
+                const expensesByDate = computed(() => {
+                    const grouped = {};
+                    expenses.value.forEach(exp => {
+                        const dateKey = exp.date || 'unknown'; 
+                        if (!grouped[dateKey]) grouped[dateKey] = [];
+                        grouped[dateKey].push(exp);
+                    });
+                    const sortedDates = Object.keys(grouped).sort((a, b) => {
+                        if (a === 'unknown') return 1;
+                        if (b === 'unknown') return -1;
+                        return new Date(b) - new Date(a);
+                    });
+                    const sortedGrouped = {};
+                    sortedDates.forEach(date => sortedGrouped[date] = grouped[date]);
+                    return sortedGrouped;
+                });
+
+                const totalMOP = computed(() => expenses.value.filter(e => e.currency === 'MOP').reduce((acc, cur) => acc + cur.amount, 0));
+                const totalTWD = computed(() => expenses.value.filter(e => e.currency === 'TWD').reduce((acc, cur) => acc + cur.amount, 0));
+
+                const tabs = ref([
+                    { id: 'itinerary', label: '行程', icon: 'fa-solid fa-list-ul' },
+                    { id: 'map', label: '地圖', icon: 'fa-regular fa-map' },
+                    { id: 'wallet', label: '記帳', icon: 'fa-solid fa-wallet' },
+                    { id: 'shopping', label: '購物', icon: 'fa-solid fa-bag-shopping' },
+                    { id: 'info', label: '資訊', icon: 'fa-solid fa-circle-info' },
+                ]);
+
+                // --- Methods ---
+                
+                // IMAGE HANDLING
+                const compressImage = (file) => {
+                    return new Promise((resolve) => {
+                        const reader = new FileReader();
+                        reader.readAsDataURL(file);
+                        reader.onload = (event) => {
+                            const img = new Image();
+                            img.src = event.target.result;
+                            img.onload = () => {
+                                const canvas = document.createElement('canvas');
+                                const ctx = canvas.getContext('2d');
+                                
+                                // Max dimension
+                                const maxWidth = 800; // Increased quality slightly for zoom
+                                const maxHeight = 800;
+                                let width = img.width;
+                                let height = img.height;
+
+                                if (width > height) {
+                                    if (width > maxWidth) {
+                                        height *= maxWidth / width;
+                                        width = maxWidth;
+                                    }
+                                } else {
+                                    if (height > maxHeight) {
+                                        width *= maxHeight / height;
+                                        height = maxHeight;
+                                    }
+                                }
+
+                                canvas.width = width;
+                                canvas.height = height;
+                                ctx.drawImage(img, 0, 0, width, height);
+                                
+                                resolve(canvas.toDataURL('image/jpeg', 0.7));
+                            };
+                        };
+                    });
+                };
+
+                const handleImageUpload = async (event) => {
+                    const file = event.target.files[0];
+                    if (!file) return;
+                    const compressed = await compressImage(file);
+                    newInfo.value.tempImage = compressed;
+                };
+
+                // New Preview Method
+                const openImagePreview = (url) => {
+                    previewImage.value = url;
+                };
+
+                const fetchExchangeRate = async (force = false) => {
+                    if (!force && exchangeRateData.value.timestamp && (Date.now() - exchangeRateData.value.timestamp) < 3600000) {
+                        return;
+                    }
+                    
+                    isFetchingRate.value = true;
+                    exchangeRateData.value.source = '更新中...';
+
+                    const userQuery = "Current TWD to MOP exchange rate";
+                    const apiKey = ""; 
+                    const apiUrl = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-preview-09-2025:generateContent?key=${apiKey}`;
+
+                    const payload = {
+                        contents: [{ parts: [{ text: userQuery }] }],
+                        tools: [{ "google_search": {} }],
+                        systemInstruction: {
+                            parts: [{ text: "You are a helpful financial assistant. Find the current TWD to MOP exchange rate (e.g., 1 TWD = X MOP). Provide only the numerical rate (X) rounded to 4 decimal places, followed by the source name in parentheses, for example: 0.2505 (Source name)." }]
+                        },
+                    };
+                    
+                    let maxRetries = 3;
+                    let delay = 1000;
+                    
+                    for (let i = 0; i < maxRetries; i++) {
+                        try {
+                            const response = await fetch(apiUrl, {
+                                method: 'POST',
+                                headers: { 'Content-Type': 'application/json' },
+                                body: JSON.stringify(payload)
+                            });
+                            
+                            if (!response.ok) throw new Error(`HTTP error! status: ${response.status}`);
+
+                            const result = await response.json();
+                            const textResult = result.candidates?.[0]?.content?.parts?.[0]?.text || '0.2500 (API Failed)';
+
+                            const match = textResult.match(/(\d+\.\d+)\s*\((.+?)\)/);
+                            let rate = 0.25;
+                            let source = 'API Failed/Default';
+                            
+                            if (match) {
+                                rate = parseFloat(match[1]);
+                                source = match[2].trim();
+                            } else {
+                                 const simpleRateMatch = textResult.match(/\d+\.\d+/);
+                                 if (simpleRateMatch) rate = parseFloat(simpleRateMatch[0]);
+                            }
+
+                            exchangeRateData.value = { 
+                                rate: rate, 
+                                timestamp: Date.now(), 
+                                source: source,
+                            };
+                            isFetchingRate.value = false;
+                            return; 
+                            
+                        } catch (error) {
+                            if (i < maxRetries - 1) {
+                                await new Promise(resolve => setTimeout(resolve, delay));
+                                delay *= 2; 
+                            }
+                        }
+                    }
+                    exchangeRateData.value = { rate: 0.25, timestamp: Date.now(), source: '連線錯誤/預設值' };
+                    isFetchingRate.value = false;
+                };
+
+                const executeConfirmAction = () => {
+                    if (confirmModal.value.action) {
+                        confirmModal.value.action();
+                    }
+                    confirmModal.value.isVisible = false;
+                    confirmModal.value.action = null; 
+                };
+
+                const selectDate = (date) => {
+                    selectedDate.value = date;
+                    
+                    // FIX: Ensure tab switching logic is consistent
+                    if (date === 'todo') {
+                        currentTab.value = 'itinerary';
+                    } else {
+                        if (currentTab.value !== 'map' && currentTab.value !== 'wallet') {
+                            currentTab.value = 'itinerary';
+                        }
+                    }
+
+                    if (currentTab.value === 'map') nextTick(() => initMap());
+                    if (currentTab.value === 'itinerary' && date !== 'todo') nextTick(() => initSortable());
+                };
+
+                const switchTab = (tabId) => {
+                    currentTab.value = tabId;
+                    if (tabId === 'map') nextTick(() => initMap());
+                    
+                    if (tabId === 'itinerary' && selectedDate.value !== 'todo') nextTick(() => initSortable());
+
+                    if (tabId === 'wallet') {
+                         if (selectedDate.value === 'todo') {
+                            selectedDate.value = tripDates.value[0].date;
+                        }
+                        fetchExchangeRate();
+                    }
+                };
+
+                const formatDate = (dateStr) => {
+                    if(dateStr === 'todo') return '行前待辦';
+                    const d = tripDates.value.find(d => d.date === dateStr);
+                    if (d) {
+                        return `${d.day} (${d.shortDate})`;
+                    } else if (dateStr && dateStr.match(/^\d{4}-\d{2}-\d{2}$/)) {
+                        const parts = dateStr.split('-');
+                        return `${parts[1]}/${parts[2]}`;
+                    }
+                    return '行程日期';
+                };
+
+                const openModal = (type) => {
+                    modalType.value = type;
+                    if (type === 'expense' && selectedDate.value === 'todo') {
+                        selectedDate.value = tripDates.value[0].date;
+                    }
+                };
+                const closeModal = () => modalType.value = null;
+
+                const getCategoryColor = (cat, isDot) => {
+                    const map = {
+                        spot: 'border-pink-400', food: 'border-orange-400', shop: 'border-purple-400',
+                        transport: 'border-blue-400', flight: 'border-sky-500', other: 'border-gray-400'
+                    };
+                    return isDot ? (map[cat] || 'border-gray-400').replace('border-', 'bg-') : map[cat];
+                };
+                const getCategoryBadge = (cat) => {
+                     const map = {
+                        spot: 'bg-pink-400', food: 'bg-orange-400', shop: 'bg-purple-400',
+                        transport: 'bg-blue-400', flight: 'bg-sky-500', other: 'bg-gray-400'
+                    };
+                    return map[cat];
+                };
+                const getCategoryName = (cat) => {
+                    const map = { spot: '景點', food: '美食', shop: '購物', transport: '交通', flight: '航班', other: '其他', ticket: '票券' };
+                    return map[cat] || '其他';
+                };
+                const getCategoryIcon = (cat) => {
+                     const map = { food: 'fa-utensils', transport: 'fa-bus', shopping: 'fa-bag-shopping', ticket: 'fa-ticket', other: 'fa-star' };
+                    return `fa-solid ${map[cat] || 'fa-circle'}`;
+                };
+
+                const confirmAddItem = () => {
+                    if (!itineraryData.value[selectedDate.value]) itineraryData.value[selectedDate.value] = [];
+                    itineraryData.value[selectedDate.value].push({
+                        ...newItem.value,
+                        id: Date.now(),
+                        weatherIcon: 'fa-solid fa-cloud-sun',
+                        temp: Math.floor(Math.random() * 5) + 20,
+                        lat: 22.19, lng: 113.54
+                    });
+                    closeModal();
+                    newItem.value = { time: '12:00', category: 'spot', place: '', locationNote: '', memo: '' };
+                    nextTick(() => initSortable());
+                };
+
+                const deleteItem = (idx, placeName) => {
+                    confirmModal.value = {
+                        isVisible: true,
+                        message: `確定要刪除行程「${placeName}」嗎？`,
+                        action: () => {
+                            itineraryData.value[selectedDate.value].splice(idx, 1);
+                        }
+                    };
+                };
+
+                const confirmAddTodo = () => {
+                    if(newTodoText.value) {
+                        todoList.value.push({ text: newTodoText.value, done: false });
+                        newTodoText.value = '';
+                        closeModal();
+                    }
+                };
+                const toggleTodo = (idx) => todoList.value[idx].done = !todoList.value[idx].done;
+                const deleteTodo = (idx) => todoList.value.splice(idx, 1);
+
+                const confirmAddShopping = () => {
+                    if(newShoppingItem.value.name) {
+                        shoppingList.value.push({...newShoppingItem.value, bought: false});
+                        newShoppingItem.value = {name: '', note: ''};
+                        closeModal();
+                    }
+                };
+                const toggleShopping = (idx) => shoppingList.value[idx].bought = !shoppingList.value[idx].bought;
+                const deleteShopping = (idx) => shoppingList.value.splice(idx, 1);
+                
+                const confirmAddExpense = () => {
+                    if(newExpense.value.item && newExpense.value.amount) {
+                        expenses.value.unshift({
+                            ...newExpense.value,
+                            id: Date.now(), 
+                            date: selectedDate.value,
+                            categoryName: getCategoryName(newExpense.value.category)
+                        });
+                        closeModal();
+                        const lastCurrency = newExpense.value.currency; 
+                        newExpense.value = { item: '', amount: null, category: 'food', currency: lastCurrency };
+                    }
+                };
+                
+                const deleteExpense = (id, itemName) => {
+                    confirmModal.value = {
+                        isVisible: true,
+                        message: `確定刪除「${itemName}」這筆支出紀錄嗎？`,
+                        action: () => {
+                            const index = expenses.value.findIndex(e => e.id === id);
+                            if (index !== -1) {
+                                expenses.value.splice(index, 1);
+                            }
+                        }
+                    };
+                };
+
+                const confirmAddInfo = () => {
+                    if(newInfo.value.title || newInfo.value.content) {
+                        if(!infoStation.value[newInfo.value.category]) infoStation.value[newInfo.value.category] = [];
+                        infoStation.value[newInfo.value.category].push({
+                            id: Date.now() + Math.random(), 
+                            title: newInfo.value.title, 
+                            content: newInfo.value.content,
+                            image: newInfo.value.tempImage 
+                        });
+                        closeModal();
+                        newInfo.value = { category: '緊急醫療', title: '', content: '', tempImage: null };
+                    }
+                };
+                
+                const deleteInfo = (cat, itemIdOrIndex, title) => {
+                    confirmModal.value = {
+                        isVisible: true,
+                        message: `確定刪除資訊卡片「${title}」嗎？`,
+                        action: () => {
+                            const list = infoStation.value[cat];
+                            let indexToDelete = -1;
+                            
+                            if (typeof itemIdOrIndex === 'number' && list.length > 0) {
+                                indexToDelete = list.findIndex(item => item.id === itemIdOrIndex);
+                            } 
+                            
+                            if (indexToDelete === -1 && typeof itemIdOrIndex === 'number') {
+                                indexToDelete = itemIdOrIndex;
+                            }
+                            
+                            if (indexToDelete !== -1 && indexToDelete < list.length) {
+                                list.splice(indexToDelete, 1); 
+                            }
+
+                            if(infoStation.value[cat].length === 0) {
+                                delete infoStation.value[cat]; 
+                            }
+                        }
+                    };
+                };
+
+                const openGoogleMaps = (query) => {
+                    const q = encodeURIComponent(query);
+                    window.open(`https://www.google.com/maps/search/?api=1&query=${q}`, '_blank');
+                };
+
+                const initMap = () => {
+                    if (currentTab.value !== 'map' || !isDataReady.value) return; 
+
+                    if (mapInstance.value) {
+                        mapInstance.value.remove();
+                    }
+                    mapInstance.value = L.map('map').setView([22.198, 113.546], 13); 
+                    L.tileLayer('https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png', {
+                        attribution: '©OpenStreetMap', maxZoom: 19
+                    }).addTo(mapInstance.value);
+
+                    const bounds = [];
+                    currentItinerary.value.forEach(item => {
+                        const lat = 22.19 + (Math.random() * 0.04 - 0.02); 
+                        const lng = 113.54 + (Math.random() * 0.04 - 0.02);
+                        const marker = L.marker([lat, lng]).addTo(mapInstance.value)
+                            .bindPopup(`<b>${item.place}</b><br><a href="https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(item.place)}" target="_blank" style="color:#F472B6">導航 <i class="fa-solid fa-location-arrow"></i></a>`);
+                        bounds.push([lat, lng]);
+                    });
+
+                    if (bounds.length > 0) mapInstance.value.fitBounds(bounds, { padding: [50, 50] });
+                };
+
+                // FIX: Sortable configuration specific for handle
+                const sortableList = ref(null);
+                const initSortable = () => {
+                    if (!sortableList.value || !isDataReady.value) return; 
+                    if (sortableInstance.value) sortableInstance.value.destroy();
+
+                    const listElement = sortableList.value;
+                    if (listElement && listElement.children.length > 0) {
+                        sortableInstance.value = new Sortable(listElement, {
+                            animation: 150,
+                            handle: '.drag-handle', // ONLY drag from the grip icon
+                            ghostClass: 'sortable-ghost',
+                            dragClass: 'sortable-drag',
+                            onEnd: (evt) => {
+                                const dateKey = selectedDate.value;
+                                const item = itineraryData.value[dateKey].splice(evt.oldIndex, 1)[0];
+                                itineraryData.value[dateKey].splice(evt.newIndex, 0, item);
+                                
+                                console.log("Sortable: Reorder complete, saving state...");
+                            }
+                        });
+                    }
+                };
+                
+                watch([currentItinerary, isDataReady], ([newItinerary, newReady]) => {
+                    if(newReady && currentTab.value === 'itinerary' && selectedDate.value !== 'todo') {
+                        nextTick(() => initSortable());
+                    }
+                }, { immediate: true });
+                
+                watch(currentTab, (newTab) => {
+                    if (newTab === 'wallet') {
+                        fetchExchangeRate();
+                    }
+                }, { immediate: true });
+
+
+                return {
+                    userId, isDataReady,
+                    
+                    tripDates, selectedDate, currentTab, modalType, confirmModal, executeConfirmAction,
+                    todoList, shoppingList, expenses, infoStation, 
+                    currentItinerary, newItem, newTodoText, newShoppingItem, newExpense, newInfo,
+                    tabs,
+                    
+                    expensesByDate, totalTWD, totalMOP,
+                    
+                    exchangeRateData, isFetchingRate, fetchExchangeRate,
+                    
+                    selectDate, switchTab, openModal, closeModal, formatDate,
+                    getCategoryColor, getCategoryBadge, getCategoryName, getCategoryIcon,
+                    confirmAddItem, deleteItem,
+                    confirmAddTodo, toggleTodo, deleteTodo,
+                    confirmAddShopping, toggleShopping, deleteShopping, 
+                    confirmAddExpense, deleteExpense,
+                    confirmAddInfo, deleteInfo,
+                    openGoogleMaps, sortableList,
+                    handleImageUpload, 
+                    previewImage, openImagePreview // New
+                };
+            }
+        }).mount('#app');
+    </script>
+</body>
+</html>
+
+
